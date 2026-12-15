@@ -1,0 +1,22 @@
+{
+  "name": "pi-workspace",
+  "version": "0.1.0",
+  "description": "Codex-style workspace for the Pi coding agent: project chats sidebar with live status, parallel chats, plan mode, model and Codex quota in the footer.",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/cat-mood/pi-workspace.git"
+  },
+  "keywords": [
+    "pi-package"
+  ],
+  "pi": {
+    "extensions": [
+      "./extensions/project-chats.ts",
+      "./extensions/codex-quota.ts",
+      "./extensions/questionnaire.ts",
+      "./extensions/plan-mode/index.ts",
+      "./extensions/pi-parallel-sessions/index.ts"
+    ]
+  }
+}
