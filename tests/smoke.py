@@ -97,7 +97,8 @@ def smoke(home):
         click(9, 6)
         wait_for("Resumed session")
         click(30, 3)
-        wait_for("~/alpha (1)", "New chat", "▾ ●1 ~/beta")  # Switching chats keeps ~/beta open.
+        # Switching chats keeps ~/beta open; opening the old beta chat marked it read.
+        wait_for("~/alpha (1)", "New chat", "▾ ~/beta (1)")
         click(5, 3)  # Collapse the folder of the open chat.
         wait_for("▸ ~/alpha (1)")
         created, = (path for path in sessions.glob("*.jsonl") if path != archived)
@@ -143,4 +144,4 @@ def smoke(home):
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory(prefix="pi-project-chats-") as temporary:
         smoke(Path(temporary).resolve())
-    print("OK: green working, blue done, duplicate guard, chat switch/create, keyboard focus, reload")
+    print("OK: green working, blue unread, duplicate guard, chat switch/create, keyboard focus, reload")

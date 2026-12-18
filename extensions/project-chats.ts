@@ -56,12 +56,42 @@ function readActivity(): Activity[] {
   return active;
 }
 
+// Whether this terminal window has focus (focus reporting, \e[?1004h, which Pi's fullscreen mode turns on).
+// Pi consumes the focus events before extensions see them, so read them from stdin directly.
+// One listener per process: all parallel chats share the terminal.
+function terminalFocus(): { focused: boolean } {
+  const shared = globalThis as { __PROJECT_CHATS_FOCUS__?: { focused: boolean } };
+  if (!shared.__PROJECT_CHATS_FOCUS__) {
+    const state = { focused: true };
+    process.stdin.on("data", chunk => {
+      const text = String(chunk);
+      const lost = text.lastIndexOf("\x1b[O");
+      const gained = text.lastIndexOf("\x1b[I");
+      if (lost !== gained) state.focused = gained > lost;
+    });
+    shared.__PROJECT_CHATS_FOCUS__ = state;
+  }
+  return shared.__PROJECT_CHATS_FOCUS__;
+}
+
 function trackActivity(ctx: ExtensionContext) {
   const path = ctx.sessionManager.getSessionFile();
   if (!path) return;
   const dir = activityDir();
   const file = resolve(dir, `${process.pid}-${chatKey(path)}.json`);
-  const done = resolve(completedDir(), chatKey(path));
+  // "Unread" marker: the chat finished while you weren't looking at it.
+  const unread = resolve(completedDir(), chatKey(path));
+  const focus = terminalFocus();
+  const onScreen = () => {
+    if (!focus.focused) return false;
+    const host = parallelHost();
+    const me = host?.listLive().find(live => live.sessionFile === path);
+    return !host || !me || host.activeId === me.id;
+  };
+  // Opening the chat (sidebar, /sessions, switching back to this terminal) marks it read.
+  const checkRead = () => { if (existsSync(unread) && onScreen()) rmSync(unread, { force: true }); };
+  checkRead();
+  const markRead = setInterval(checkRead, 1_000).unref();
   const record = { cwd: ctx.cwd, path, working: false, waiting: false };
   const update = () => {
     // pi-parallel-sessions parks the main chat in a never-ending custom UI while you're in another chat.
@@ -81,12 +111,12 @@ function trackActivity(ctx: ExtensionContext) {
   return {
     setWorking(working: boolean, finished = false) {
       try {
-        if (working) rmSync(done, { force: true });
-        if (finished) {
-          mkdirSync(dirname(done), { recursive: true, mode: 0o700 });
-          writeFileSync(done, "", { mode: 0o600 });
+        if (working) rmSync(unread, { force: true });
+        if (finished && !onScreen()) {
+          mkdirSync(dirname(unread), { recursive: true, mode: 0o700 });
+          writeFileSync(unread, "", { mode: 0o600 });
         }
-      } catch { /* An unavailable completion marker must not interrupt a chat. */ }
+      } catch { /* An unavailable unread marker must not interrupt a chat. */ }
       record.working = working;
       update();
     },
@@ -97,13 +127,14 @@ function trackActivity(ctx: ExtensionContext) {
     },
     stop() {
       clearInterval(timer);
+      clearInterval(markRead);
       try { unlinkSync(file); } catch { /* Record already gone. */ }
     },
   };
 }
 
 type Action = { kind: "new"; cwd: string } | { kind: "resume"; path: string } | { kind: "folder" };
-type Row = { kind: "project"; cwd: string; count: number; working: number; waiting: number; done: number } | { kind: "chat"; cwd: string; path: string; title: string } | { kind: "folder" };
+type Row = { kind: "project"; cwd: string; count: number; working: number; waiting: number; unread: number } | { kind: "chat"; cwd: string; path: string; title: string } | { kind: "folder" };
 
 const clean = (text: string) => stripTerminalSequences(text).replace(/[\s\p{Cc}]+/gu, " ").trim();
 const shortPath = (cwd: string) => cwd === HOME || cwd.startsWith(HOME + sep) ? `~${cwd.slice(HOME.length)}` : cwd;
@@ -149,7 +180,7 @@ function mount(tui: TUI, theme: Theme, ctx: ExtensionContext, dispatch: (action:
   let completed = new Set(listFiles(completedDir()));
   const chatStatus = (path: string) => activity.some(record => record.path === path && record.waiting) ? "waiting"
     : activity.some(record => record.path === path && record.working) ? "working"
-    : completed.has(chatKey(path)) ? "done" : "idle";
+    : completed.has(chatKey(path)) ? "unread" : "idle";
   const projects = new Map<string, (Row & { kind: "chat" })[]>([...new Set([...PINNED, cwd])].map(dir => [dir, []]));
   let rows: Row[] = [];
   let cursor = 0;
@@ -166,7 +197,7 @@ function mount(tui: TUI, theme: Theme, ctx: ExtensionContext, dispatch: (action:
     for (const [dir, chats] of projects) {
       const states = chats.map(chat => chatStatus(chat.path));
       const count = (state: string) => states.filter(item => item === state).length;
-      rows.push({ kind: "project", cwd: dir, count: chats.length, working: count("working"), waiting: count("waiting"), done: count("done") });
+      rows.push({ kind: "project", cwd: dir, count: chats.length, working: count("working"), waiting: count("waiting"), unread: count("unread") });
       if (expanded.has(dir)) rows.push(...chats);
     }
     const selected = rows.findIndex(row => preferred && row.kind === preferred.kind && (
@@ -246,7 +277,7 @@ function mount(tui: TUI, theme: Theme, ctx: ExtensionContext, dispatch: (action:
       const blue = (text: string) => theme.style(text, { fg: BLUE });
       const yellow = (text: string) => theme.style(text, { fg: YELLOW });
       const hint = focused ? theme.fg("dim", " ↑↓ Enter · n new · →/Esc") :
-        ` ← focus ${green("◉")} busy ${yellow("◆")} you ${blue("●")} done`;
+        ` ← focus ${green("◉")} busy ${yellow("◆")} you ${blue("●")} new`;
       const lines = rows.slice(offset, offset + pageSize()).map((row, i) => {
         const selected = focused && offset + i === cursor;
         const current = row.kind === "chat" && row.path === sessionPath;
@@ -254,10 +285,10 @@ function mount(tui: TUI, theme: Theme, ctx: ExtensionContext, dispatch: (action:
         let label: string;
         if (row.kind === "chat") {
           const state = chatStatus(row.path);
-          const dot = state === "waiting" ? yellow("◆") : state === "working" ? green("◉") : state === "done" ? blue("●") : standard(current ? "○" : "·");
-          label = `   ${dot} ${standard(row.title)}`;
+          const dot = state === "waiting" ? yellow("◆") : state === "working" ? green("◉") : state === "unread" ? blue("●") : standard(current ? "○" : "·");
+          label = `   ${dot} ${standard(state === "unread" ? theme.bold(row.title) : row.title)}`;
         } else if (row.kind === "project") {
-          const badges = (row.waiting ? yellow(`◆${row.waiting} `) : "") + (row.working ? green(`◉${row.working} `) : "") + (row.done ? blue(`●${row.done} `) : "");
+          const badges = (row.waiting ? yellow(`◆${row.waiting} `) : "") + (row.working ? green(`◉${row.working} `) : "") + (row.unread ? blue(`●${row.unread} `) : "");
           label = ` ${expanded.has(row.cwd) ? "▾" : "▸"} ${badges}${standard(`${clean(shortPath(row.cwd))} (${row.count})`)}`;
         } else {
           label = standard(" + Open folder…");
@@ -353,6 +384,7 @@ function mount(tui: TUI, theme: Theme, ctx: ExtensionContext, dispatch: (action:
 
 // Public state of pi-parallel-sessions (npm:pi-parallel-sessions@0.2.8), which keeps several chats alive in one Pi.
 type ParallelHost = {
+  activeId: string;
   parentHandoffActive?: boolean;
   listLive(): { id: string; sessionFile?: string }[];
   openSavedSessionAsLive(path: string, cwd: undefined, ctx: ExtensionCommandContext): Promise<{ id: string }>;

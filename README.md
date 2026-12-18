@@ -3,7 +3,7 @@
 A Codex-style workspace for the [Pi](https://pi.dev) coding agent, right in the terminal:
 
 - **Project chats sidebar** on the left: every project with its chat history. Open any chat or start a new one in any folder.
-- **Live status** for each chat: green `◉` the agent is working, yellow `◆` it waits for your answer, blue `●` it finished. The status shows across Pi windows and on collapsed projects (`◉2 ◆1`).
+- **Live status** for each chat: green `◉` the agent is working, yellow `◆` it waits for your answer, blue `●` with a bold title: it finished while you were elsewhere and you haven't seen it yet, like an unread message. The status shows across Pi windows and on collapsed projects (`◉2 ◆1 ●3`).
 - **Parallel chats**: switch chats while the agent is working; it keeps going in the background.
 - **Plan mode** (`/plan`): the agent explores read-only, asks clarifying questions, proposes a numbered plan, then executes it with a progress checklist.
 - **Footer**: the active model and your remaining Codex quota (5-hour and weekly).
@@ -46,6 +46,8 @@ Projects appear from Pi's chat history. To keep some projects listed even withou
 ```json
 { "pinned": ["~/work/app", "~/work/api"] }
 ```
+
+**Unread chats.** A chat is marked unread (blue `●`, bold title) when its run finishes while it isn't in front of you: you're in another chat, or the terminal window is out of focus. It becomes read as soon as it's on screen in the focused window, however you got there: the sidebar, `/sessions`, or switching back to the terminal. A chat that finishes while you watch it is never marked.
 
 **Parallel chats.** Opening another chat keeps the current one running, including its unsent draft. `/sessions` (or `Ctrl+R`) lists the chats live in this window; `Ctrl+K` there stops one. All live chats share one Pi process, so quitting Pi stops them all.
 

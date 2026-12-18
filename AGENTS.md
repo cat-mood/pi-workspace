@@ -12,6 +12,7 @@ Guide for AI agents (and humans) changing this repo. Users install it as a Pi pa
 | `extensions/questionnaire.ts` | `questionnaire` tool (clarifying questions) | unmodified copy of a Pi example |
 | `extensions/pi-parallel-sessions/` | Parallel chats in one Pi process | modified copy of `pi-parallel-sessions@0.2.8` |
 | `tests/smoke.py` | End-to-end sidebar test in a real Pi TUI | ours |
+| `tests/unread.py` | End-to-end unread marks with parallel chats and a fake slow model | ours |
 | `package.json` | Pi package manifest (`pi.extensions`) | ours |
 
 ## Pi internals we depend on
@@ -26,10 +27,12 @@ Tested on Pi 1.8. These are not public API, so check them first when a Pi update
 
 ## Chat status
 
-Each chat writes `<agent dir>/project-chats/activity/<pid>-<sha256(session path)>.json` every 5 s (`working`, `waiting`), and `completed/<sha256>` when a run finishes. Sidebars poll every second. Records from dead pids or older than 20 s are ignored. One file per chat, not per process, because parallel chats share a process.
+Each chat writes `<agent dir>/project-chats/activity/<pid>-<sha256(session path)>.json` every 5 s (`working`, `waiting`). Sidebars poll every second. Records from dead pids or older than 20 s are ignored. One file per chat, not per process, because parallel chats share a process.
 
 - working: `agent_start` → `agent_settled`
 - waiting: `ui_prompt_start` → `ui_prompt_end`. The parallel-sessions host parks the main chat in an endless custom UI while you're in another chat, so that case is excluded.
+- unread: on `agent_settled` (not aborted), if the chat is not on screen, write `completed/<sha256>`. "On screen" means the terminal has focus and, with parallel chats, `host.activeId` is this chat. The owning chat checks once a second (and when it opens) and deletes the marker when it is on screen.
+- Terminal focus: Pi enables focus reporting (`\e[?1004h`) in fullscreen but consumes `\e[I` / `\e[O` before extension input listeners, so we read them from a `process.stdin` `data` listener (one per process, `globalThis.__PROJECT_CHATS_FOCUS__`).
 
 ## Rules
 
@@ -42,9 +45,10 @@ Each chat writes `<agent dir>/project-chats/activity/<pid>-<sha256(session path)
 
 ```bash
 python3 tests/smoke.py
+python3 tests/unread.py
 ```
 
-It starts Pi in a pty with a temporary home and checks the sidebar end to end. To test agent behavior (plan mode, parallel chats, status colors) without a real model, load a test extension that registers a fake provider with `createFauxCore` from `@earendil-works/pi-ai`. Scripted answers can include tool calls (`fauxToolCall`), and a response factory can `await` a delay to keep the agent busy.
+Both start Pi in a pty with a temporary home and check the UI end to end. `unread.py` installs this repo as a package and sends focus events (`\e[O`, `\e[I`) itself. To test agent behavior (plan mode, parallel chats, status colors) without a real model, load a test extension that registers a fake provider with `createFauxCore` from `@earendil-works/pi-ai`. Scripted answers can include tool calls (`fauxToolCall`), and a response factory can `await` a delay to keep the agent busy.
 
 Before a commit, at least load the package:
 
